@@ -94,6 +94,12 @@ DISPLAY_CODE_STATUS_MAP = {
     # Legacy UPPER_SNAKE_CASE (LR4 format)
     "DC_CAT_DETECT": LitterBoxStatus.CAT_DETECTED,
 }
+# `state` can stay at StRobotIdle while the panel shows these faults.
+FAULT_DISPLAY_CODE_STATUS_MAP = {
+    "DcMtrFaultOtAmp": LitterBoxStatus.OVER_TORQUE_FAULT,
+    "DcMtrFaultOtSlp": LitterBoxStatus.OVER_TORQUE_FAULT,
+    "DcMtrFaultPinch": LitterBoxStatus.PINCH_DETECT,
+}
 # Maps for statusIndicator.type field (most reliable status source)
 STATUS_INDICATOR_MAP = {
     "READY": LitterBoxStatus.READY,
@@ -603,15 +609,24 @@ class LitterRobot5(LitterRobot):
 
         Priority:
          1. offline check
-         2. cycleState (pause/cat detect interrupts)
-         3. state field (StRobotIdle, StRobotClean, etc.)
-         4. displayCode (DcModeIdle, DcModeCycle, DcDfiFull, etc.)
-         5. statusIndicator.type (READY, DRAWER_FULL, CYCLING, etc.)
-         6. status string (legacy "Ready" format)
-         7. fall back to UNKNOWN
+         2. displayCode faults (motor pinch/over-torque), when on
+         3. cycleState (pause/cat detect interrupts)
+         4. state field (StRobotIdle, StRobotClean, etc.)
+         5. displayCode (DcModeIdle, DcModeCycle, DcDfiFull, etc.)
+         6. statusIndicator.type (READY, DRAWER_FULL, CYCLING, etc.)
+         7. status string (legacy "Ready" format)
+         8. fall back to UNKNOWN
         """
         if not self.is_online:
             return LitterBoxStatus.OFFLINE
+
+        # Panel faults: `state` can stay at StRobotIdle while these are shown
+        if self.is_on and (
+            fault := FAULT_DISPLAY_CODE_STATUS_MAP.get(
+                self._state.get("displayCode", "")
+            )
+        ):
+            return fault
 
         # 1. Cycle state interrupts (cat detect, pause) take priority
         cycle_state = self._state.get("cycleState") or self._state.get(
