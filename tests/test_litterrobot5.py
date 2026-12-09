@@ -1463,3 +1463,16 @@ async def test_litter_robot_5_set_night_light_settings(
         await robot.set_night_light_settings(color="#NOTHEX")
 
     await robot._account.disconnect()
+
+
+async def test_litter_robot_5_hopper_last_dispensed(mock_account: Account) -> None:
+    """Tests the LitterHopper's last dispensed timestamp."""
+    data = deepcopy(LITTER_ROBOT_5_DATA)
+    robot = LitterRobot5(data=data, account=mock_account)
+    assert robot.hopper_last_dispensed is None
+
+    data["state"]["hopperLastDispensed"] = "2026-12-06T04:29:37Z"
+    robot = LitterRobot5(data=data, account=mock_account)
+    assert robot.hopper_last_dispensed == datetime(
+        2026, 12, 6, 4, 29, 37, tzinfo=ZoneInfo("UTC")
+    )
