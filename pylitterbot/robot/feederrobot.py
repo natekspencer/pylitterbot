@@ -511,7 +511,7 @@ class FeederRobot(Robot):  # pylint: disable=abstract-method
         flagged, so callers can filter them. Returns an empty list in gravity
         mode or when there is no active schedule, matching :attr:`next_feeding`.
         """
-        if start.tzinfo is None or end.tzinfo is None:
+        if start.utcoffset() is None or end.utcoffset() is None:
             raise ValueError("start and end must be timezone-aware datetimes")
         # Compare as UTC instants: datetimes sharing a ZoneInfo compare by wall
         # clock, which is wrong around DST changes

@@ -2,7 +2,7 @@
 
 # pylint: disable=protected-access
 from copy import deepcopy
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, tzinfo
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -237,6 +237,22 @@ async def test_feeder_robot_next_feeding_after_skip(
 DENVER = ZoneInfo("America/Denver")
 
 
+class _NoOffset(tzinfo):
+    """A tzinfo that has no UTC offset, so its datetimes are naive."""
+
+    def utcoffset(self, dt: datetime | None) -> None:
+        """Return no offset."""
+        return None
+
+    def dst(self, dt: datetime | None) -> None:
+        """Return no DST offset."""
+        return None
+
+    def tzname(self, dt: datetime | None) -> None:
+        """Return no name."""
+        return None
+
+
 def _feedings(robot: FeederRobot, start: str, end: str) -> list[ScheduledFeeding]:
     """Return the robot's feedings between two ISO datetimes."""
     return robot.get_scheduled_feedings(
@@ -310,6 +326,11 @@ async def test_feeder_robot_scheduled_feedings(
     )
     with pytest.raises(ValueError):
         robot.get_scheduled_feedings(datetime(2022, 7, 20), datetime(2022, 7, 21))
+
+    # A tzinfo without a UTC offset still makes a naive datetime
+    no_offset = datetime(2022, 7, 21, tzinfo=_NoOffset())
+    with pytest.raises(ValueError):
+        robot.get_scheduled_feedings(datetime(2022, 7, 20, tzinfo=DENVER), no_offset)
 
     await robot._account.disconnect()
 
