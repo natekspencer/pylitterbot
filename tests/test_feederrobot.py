@@ -3,12 +3,13 @@
 # pylint: disable=protected-access
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
 from aiointercept import aiointercept
 from freezegun.api import FrozenDateTimeFactory
 
-from pylitterbot import Account
+from pylitterbot import Account, ScheduledFeeding
 from pylitterbot.exceptions import InvalidCommandException
 from pylitterbot.robot.feederrobot import (
     COMMAND_ENDPOINT,
@@ -229,6 +230,127 @@ async def test_feeder_robot_next_feeding_after_skip(
 
     assert (next_feeding := robot.next_feeding)
     assert next_feeding.isoformat() == "2022-07-22T12:00:00-06:00"
+
+    await robot._account.disconnect()
+
+
+DENVER = ZoneInfo("America/Denver")
+
+
+def _feedings(robot: FeederRobot, start: str, end: str) -> list[ScheduledFeeding]:
+    """Return the robot's feedings between two ISO datetimes."""
+    return robot.get_scheduled_feedings(
+        datetime.fromisoformat(start), datetime.fromisoformat(end)
+    )
+
+
+async def test_feeder_robot_scheduled_feedings(
+    freezer: FrozenDateTimeFactory, mock_account: Account
+) -> None:
+    """Tests that the schedule expands into sorted, flagged, dated feedings."""
+    # Fixture: Breakfast 06:30, Lunch 12:00 (skipped 2022-07-21) and Dinner 17:30
+    # (paused), daily in America/Denver. Now is Wednesday 2022-07-20 13:00.
+    freezer.move_to("2022-07-20 13:00:00-06:00")
+    robot = FeederRobot(data=deepcopy(FEEDER_ROBOT_DATA), account=mock_account)
+
+    feedings = _feedings(
+        robot, "2022-07-20T00:00:00-06:00", "2022-07-23T00:00:00-06:00"
+    )
+    assert [(f.meal_number, f.time.isoformat()) for f in feedings] == [
+        (1, "2022-07-20T06:30:00-06:00"),
+        (2, "2022-07-20T12:00:00-06:00"),
+        (3, "2022-07-20T17:30:00-06:00"),
+        (1, "2022-07-21T06:30:00-06:00"),
+        (2, "2022-07-21T12:00:00-06:00"),
+        (3, "2022-07-21T17:30:00-06:00"),
+        (1, "2022-07-22T06:30:00-06:00"),
+        (2, "2022-07-22T12:00:00-06:00"),
+        (3, "2022-07-22T17:30:00-06:00"),
+    ]
+    assert all(f.time.tzinfo == DENVER for f in feedings)
+
+    lunch = feedings[4]
+    assert (lunch.meal_id, lunch.name, lunch.portions) == ("2", "Lunch", 3)
+
+    # Dinner is paused on every day; only Lunch on its skip date is skipped
+    assert [f.meal_number for f in feedings if f.paused] == [3, 3, 3]
+    assert [f.time.isoformat() for f in feedings if f.skipped] == [
+        "2022-07-21T12:00:00-06:00"
+    ]
+
+    # Each meal's next occurrence from now is skippable, paused or skipped alike
+    assert [f.time.isoformat() for f in feedings if f.skippable] == [
+        "2022-07-20T17:30:00-06:00",
+        "2022-07-21T06:30:00-06:00",
+        "2022-07-21T12:00:00-06:00",
+    ]
+
+    # The same window in another timezone gives the same feedings
+    assert (
+        _feedings(robot, "2022-07-20T06:00:00+00:00", "2022-07-23T06:00:00+00:00")
+        == feedings
+    )
+
+    # The end is exclusive, the start inclusive
+    assert [
+        f.meal_number
+        for f in _feedings(
+            robot, "2022-07-21T06:30:00-06:00", "2022-07-21T12:00:00-06:00"
+        )
+    ] == [1]
+
+    # Several weeks: three meals a day for 21 days
+    assert (
+        len(_feedings(robot, "2022-07-20T00:00:00-06:00", "2022-08-10T00:00:00-06:00"))
+        == 63
+    )
+
+    assert (
+        _feedings(robot, "2022-07-21T00:00:00-06:00", "2022-07-20T00:00:00-06:00") == []
+    )
+    with pytest.raises(ValueError):
+        robot.get_scheduled_feedings(datetime(2022, 7, 20), datetime(2022, 7, 21))
+
+    await robot._account.disconnect()
+
+
+async def test_feeder_robot_scheduled_feedings_dst(
+    freezer: FrozenDateTimeFactory, mock_account: Account
+) -> None:
+    """Tests that feedings keep their wall-clock time across a DST change."""
+    # America/Denver falls back from MDT (-06:00) to MST (-07:00) on 2022-11-06
+    freezer.move_to("2022-11-04 12:00:00-06:00")
+    robot = FeederRobot(data=deepcopy(FEEDER_ROBOT_DATA), account=mock_account)
+
+    feedings = _feedings(
+        robot, "2022-11-05T00:00:00-06:00", "2022-11-08T00:00:00-07:00"
+    )
+    assert [f.time.isoformat() for f in feedings if f.meal_number == 1] == [
+        "2022-11-05T06:30:00-06:00",
+        "2022-11-06T06:30:00-07:00",
+        "2022-11-07T06:30:00-07:00",
+    ]
+    assert len(feedings) == 9
+
+    await robot._account.disconnect()
+
+
+async def test_feeder_robot_scheduled_feedings_empty(mock_account: Account) -> None:
+    """Tests that gravity mode or no active schedule gives no feedings."""
+    start = datetime(2022, 7, 20, tzinfo=DENVER)
+    end = start + timedelta(days=7)
+
+    data = deepcopy(FEEDER_ROBOT_DATA)
+    data["state"]["info"]["gravity"] = True
+    robot = FeederRobot(data=data, account=mock_account)
+    assert robot.gravity_mode_enabled
+    assert robot.get_scheduled_feedings(start, end) == []
+    assert robot.next_feeding is None
+
+    data = deepcopy(FEEDER_ROBOT_DATA)
+    data["state"]["active_schedule"] = None
+    robot = FeederRobot(data=data, account=mock_account)
+    assert robot.get_scheduled_feedings(start, end) == []
 
     await robot._account.disconnect()
 

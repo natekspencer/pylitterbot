@@ -4,7 +4,7 @@ from ._version import __version__  # noqa: F401
 from .account import Account
 from .pet import Pet
 from .robot import Robot
-from .robot.feederrobot import FeederRobot
+from .robot.feederrobot import FeederRobot, ScheduledFeeding
 from .robot.litterrobot import LitterRobot
 from .robot.litterrobot3 import LitterRobot3
 from .robot.litterrobot4 import LitterRobot4
@@ -19,4 +19,5 @@ __all__ = [
     "LitterRobot5",
     "FeederRobot",
     "Pet",
+    "ScheduledFeeding",
 ]
