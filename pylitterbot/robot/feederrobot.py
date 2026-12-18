@@ -524,7 +524,13 @@ class FeederRobot(Robot):  # pylint: disable=abstract-method
 
         tz = self._tz
         now = datetime.now(tz)
+        # Pad a day each side: a meal in a DST gap that spans midnight resolves
+        # to the next local date. The UTC filter below drops the extra days.
         first, last = start.astimezone(tz).date(), end.astimezone(tz).date()
+        if first > date.min:
+            first -= timedelta(days=1)
+        if last < date.max:
+            last += timedelta(days=1)
 
         feedings = []
         for meal in meals:

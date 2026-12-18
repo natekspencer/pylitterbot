@@ -386,6 +386,30 @@ async def test_feeder_robot_scheduled_feedings_dst_instants(
     await robot._account.disconnect()
 
 
+async def test_feeder_robot_scheduled_feedings_midnight_gap(
+    freezer: FrozenDateTimeFactory, mock_account: Account
+) -> None:
+    """Tests a meal in a DST gap that spans midnight, which moves to the next date."""
+    # America/Nuuk jumps from 23:00 to 00:00 on 2025-03-29, so a Saturday 23:30
+    # meal resolves to 01:30Z, which is 00:30 on 2025-03-30 locally
+    freezer.move_to("2025-03-20 12:00:00+00:00")
+    data = deepcopy(FEEDER_ROBOT_DATA)
+    data["timezone"] = "America/Nuuk"
+    meals = data["state"]["active_schedule"]["meals"]
+    meals[0].update(hour=23, minute=30, days=["Sat"])
+    meals[1]["paused"] = True
+    robot = FeederRobot(data=data, account=mock_account)
+
+    feedings = _feedings(
+        robot, "2025-03-30T01:15:00+00:00", "2025-03-30T01:45:00+00:00"
+    )
+    assert [(f.meal_number, f.time.isoformat()) for f in feedings] == [
+        (1, "2025-03-29T23:30:00-02:00")
+    ]
+
+    await robot._account.disconnect()
+
+
 async def test_feeder_robot_scheduled_feedings_empty(mock_account: Account) -> None:
     """Tests that gravity mode or no active schedule gives no feedings."""
     start = datetime(2022, 7, 20, tzinfo=DENVER)
