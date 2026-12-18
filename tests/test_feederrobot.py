@@ -188,6 +188,51 @@ async def test_feeder_robot_schedule(
     assert robot.next_feeding is None
 
 
+@pytest.mark.parametrize(
+    "freezer_date,expected",
+    [
+        # Lunch (meal 2) is skipped on 2022-07-21 in the fixture
+        ("2022-07-20 13:00:00-06:00", {1: False, 2: True, 3: False}),
+        ("2022-07-21 00:00:00-06:00", {1: False, 2: True, 3: False}),
+        # The skipped occurrence has passed, so the skip no longer applies
+        ("2022-07-21 13:00:00-06:00", {1: False, 2: False, 3: False}),
+    ],
+)
+async def test_feeder_robot_is_meal_skipped(
+    freezer: FrozenDateTimeFactory,
+    mock_account: Account,
+    freezer_date: str,
+    expected: dict[int, bool],
+) -> None:
+    """Tests that a skipped meal is reported until its occurrence passes."""
+    freezer.move_to(freezer_date)
+    robot = FeederRobot(data=deepcopy(FEEDER_ROBOT_DATA), account=mock_account)
+
+    assert {n: robot.is_meal_skipped(n) for n in expected} == expected
+
+    with pytest.raises(InvalidCommandException):
+        robot.is_meal_skipped(99)
+
+    await robot._account.disconnect()
+
+
+async def test_feeder_robot_next_feeding_after_skip(
+    freezer: FrozenDateTimeFactory,
+    mock_account: Account,
+) -> None:
+    """Tests that a skip only removes one occurrence from the next feeding."""
+    # Lunch is skipped on 2022-07-21; with breakfast paused it is the only meal
+    freezer.move_to("2022-07-20 13:00:00-06:00")
+    data = deepcopy(FEEDER_ROBOT_DATA)
+    data["state"]["active_schedule"]["meals"][0]["paused"] = True
+    robot = FeederRobot(data=data, account=mock_account)
+
+    assert (next_feeding := robot.next_feeding)
+    assert next_feeding.isoformat() == "2022-07-22T12:00:00-06:00"
+
+    await robot._account.disconnect()
+
+
 async def test_feeder_robot_schedule_writes(
     freezer: FrozenDateTimeFactory,
     mock_aiointercept: aiointercept,

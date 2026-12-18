@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import sys
 from copy import deepcopy
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any, Callable, ClassVar, TypeVar, cast
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -254,15 +254,7 @@ class FeederRobot(Robot):  # pylint: disable=abstract-method
             if meal.get("paused"):
                 continue
 
-            # Skip meals with a skip date that is today or in the future
-            skip = meal.get("skip")
-            if skip and skip != NO_SKIP:
-                skip_dt = datetime.fromisoformat(skip)
-                if skip_dt.tzinfo is None:
-                    skip_dt = skip_dt.replace(tzinfo=tz)
-                if skip_dt.date() >= now.date():
-                    continue
-
+            skip_date = self._skip_date(meal)
             meal_time = time(meal["hour"], meal["minute"])
 
             for day in meal["days"]:
@@ -272,6 +264,10 @@ class FeederRobot(Robot):  # pylint: disable=abstract-method
                 # If today, check if meal time has already passed
                 if days_ahead == 0 and meal_time <= now.time():
                     days_ahead = 7
+
+                # A skipped occurrence moves to the same weekday next week
+                if now.date() + timedelta(days=days_ahead) == skip_date:
+                    days_ahead += 7
 
                 feeding_datetime = datetime.combine(
                     now.date() + timedelta(days=days_ahead), meal_time
@@ -455,6 +451,26 @@ class FeederRobot(Robot):  # pylint: disable=abstract-method
             if best is None or occurrence < best:
                 best = occurrence
         return best
+
+    @staticmethod
+    def _skip_date(meal: dict[str, Any]) -> date | None:
+        """Return the date of the meal's skipped occurrence, if one is set."""
+        if not (skip := meal.get("skip")) or skip == NO_SKIP:
+            return None
+        return datetime.fromisoformat(skip).date()
+
+    def is_meal_skipped(self, meal_number: int) -> bool:
+        """Return `True` if the next occurrence of the meal is skipped.
+
+        A skip applies to a single occurrence (see :meth:`skip_meal`); once that
+        occurrence has passed, the meal is no longer reported as skipped. This
+        does not consider ``paused``.
+        """
+        meal = self._find_meal(self._active_meals(), meal_number)
+        if (skip_date := self._skip_date(meal)) is None:
+            return False
+        occurrence = self._next_occurrence(meal)
+        return occurrence is not None and occurrence.date() == skip_date
 
     async def set_schedule(self, meals: list[dict[str, Any]]) -> bool:
         """Replace the meals in the active feeding schedule and activate it.
