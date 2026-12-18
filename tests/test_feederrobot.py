@@ -335,6 +335,36 @@ async def test_feeder_robot_scheduled_feedings_dst(
     await robot._account.disconnect()
 
 
+async def test_feeder_robot_scheduled_feedings_dst_instants(
+    freezer: FrozenDateTimeFactory, mock_account: Account
+) -> None:
+    """Tests that bounds and ordering use real instants around DST changes."""
+    freezer.move_to("2022-03-01 12:00:00-07:00")
+    data = deepcopy(FEEDER_ROBOT_DATA)
+    meals = data["state"]["active_schedule"]["meals"]
+    meals[0].update(hour=2, minute=30)  # in the spring-forward gap on 2022-03-13
+    meals[1].update(hour=3, minute=0, skip=NO_SKIP)
+    robot = FeederRobot(data=data, account=mock_account)
+
+    # 02:30 does not exist on 2022-03-13; it resolves to 09:30Z, after 03:00 MDT
+    feedings = robot.get_scheduled_feedings(
+        datetime(2022, 3, 13, tzinfo=DENVER), datetime(2022, 3, 13, 4, tzinfo=DENVER)
+    )
+    assert [f.meal_number for f in feedings] == [2, 1]
+
+    # The 01:15 to 01:15 (second pass) hour on the fall-back night is not empty
+    meals[0].update(hour=1, minute=30)
+    data["state"]["updated_at"] = "changed"
+    robot._update_data(data)
+    feedings = robot.get_scheduled_feedings(
+        datetime(2022, 11, 6, 1, 15, tzinfo=DENVER),
+        datetime(2022, 11, 6, 1, 15, fold=1, tzinfo=DENVER),
+    )
+    assert [f.time.isoformat() for f in feedings] == ["2022-11-06T01:30:00-06:00"]
+
+    await robot._account.disconnect()
+
+
 async def test_feeder_robot_scheduled_feedings_empty(mock_account: Account) -> None:
     """Tests that gravity mode or no active schedule gives no feedings."""
     start = datetime(2022, 7, 20, tzinfo=DENVER)

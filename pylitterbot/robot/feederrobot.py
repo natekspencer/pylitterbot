@@ -6,7 +6,7 @@ import logging
 import sys
 from copy import deepcopy
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Callable, ClassVar, Iterator, TypeVar, cast
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -506,13 +506,20 @@ class FeederRobot(Robot):  # pylint: disable=abstract-method
 
         Covers occurrences where ``start <= time < end``. ``start`` and ``end``
         must be timezone-aware but may be in any timezone; feedings are generated
-        in the robot's timezone. Paused and skipped feedings are included and
+        in the robot's timezone. Bounds and ordering use the actual instant, so
+        results are correct across DST changes. Paused and skipped feedings are included and
         flagged, so callers can filter them. Returns an empty list in gravity
         mode or when there is no active schedule, matching :attr:`next_feeding`.
         """
         if start.tzinfo is None or end.tzinfo is None:
             raise ValueError("start and end must be timezone-aware datetimes")
-        if (meals := self._schedule_meals()) is None or end <= start:
+        # Compare as UTC instants: datetimes sharing a ZoneInfo compare by wall
+        # clock, which is wrong around DST changes
+        utc_start, utc_end = (
+            start.astimezone(timezone.utc),
+            end.astimezone(timezone.utc),
+        )
+        if (meals := self._schedule_meals()) is None or utc_end <= utc_start:
             return []
 
         tz = self._tz
@@ -524,7 +531,7 @@ class FeederRobot(Robot):  # pylint: disable=abstract-method
             skip_date = self._skip_date(meal)
             next_occurrence = self._next_occurrence(meal, now)
             for occurrence in self._meal_occurrences(meal, tz, first, last):
-                if not start <= occurrence < end:
+                if not utc_start <= occurrence.astimezone(timezone.utc) < utc_end:
                     continue
                 feedings.append(
                     ScheduledFeeding(
@@ -538,7 +545,9 @@ class FeederRobot(Robot):  # pylint: disable=abstract-method
                         skippable=occurrence == next_occurrence,
                     )
                 )
-        return sorted(feedings, key=lambda feeding: feeding.time)
+        return sorted(
+            feedings, key=lambda feeding: feeding.time.astimezone(timezone.utc)
+        )
 
     def is_meal_skipped(self, meal_number: int) -> bool:
         """Return `True` if the next occurrence of the meal is skipped.
