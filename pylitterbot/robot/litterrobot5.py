@@ -100,6 +100,10 @@ FAULT_DISPLAY_CODE_STATUS_MAP = {
     "DcMtrFaultOtSlp": LitterBoxStatus.OVER_TORQUE_FAULT,
     "DcMtrFaultPinch": LitterBoxStatus.PINCH_DETECT,
 }
+# Any other motor fault on the panel is reported as this until it is mapped.
+FAULT_DISPLAY_CODE_PREFIX = "DcMtrFault"
+FAULT_DISPLAY_CODE_FALLBACK_STATUS = LitterBoxStatus.OVER_TORQUE_FAULT
+_unmapped_fault_display_codes_logged: set[str] = set()
 # Maps for statusIndicator.type field (most reliable status source)
 STATUS_INDICATOR_MAP = {
     "READY": LitterBoxStatus.READY,
@@ -609,7 +613,8 @@ class LitterRobot5(LitterRobot):
 
         Priority:
          1. offline check
-         2. displayCode faults (motor pinch/over-torque), when on
+         2. displayCode motor faults, unless powered off (unmapped
+            DcMtrFault* codes fall back to OVER_TORQUE_FAULT)
          3. cycleState (pause/cat detect interrupts)
          4. state field (StRobotIdle, StRobotClean, etc.)
          5. displayCode (DcModeIdle, DcModeCycle, DcDfiFull, etc.)
@@ -621,35 +626,33 @@ class LitterRobot5(LitterRobot):
             return LitterBoxStatus.OFFLINE
 
         # Panel faults: `state` can stay at StRobotIdle while these are shown
-        if self.is_on and (
-            fault := FAULT_DISPLAY_CODE_STATUS_MAP.get(
-                self._state.get("displayCode", "")
-            )
+        if self._state.get("powerStatus") != "Off" and (
+            fault := self._display_code_fault()
         ):
             return fault
 
-        # 1. Cycle state interrupts (cat detect, pause) take priority
+        # 3. Cycle state interrupts (cat detect, pause) take priority
         cycle_state = self._state.get("cycleState") or self._state.get(
             "robotCycleState"
         )
         if cycle_state and (mapped := CYCLE_STATE_STATUS_MAP.get(cycle_state)):
             return mapped
 
-        # 2. Robot state field (StPascalCase from real API)
+        # 4. Robot state field (StPascalCase from real API)
         robot_state = self._state.get("state")
         if robot_state and (mapped := LR5_STATE_MAP.get(robot_state)):
             if mapped == LitterBoxStatus.READY and self.is_waste_drawer_full:
                 return LitterBoxStatus.DRAWER_FULL
             return mapped
 
-        # 3. Display code (DcPascalCase from real API)
+        # 5. Display code (DcPascalCase from real API)
         display_code = self._state.get("displayCode")
         if display_code and (mapped := DISPLAY_CODE_STATUS_MAP.get(display_code)):
             if mapped == LitterBoxStatus.READY and self.is_waste_drawer_full:
                 return LitterBoxStatus.DRAWER_FULL
             return mapped
 
-        # 4. Status indicator (most readable but used as fallback)
+        # 6. Status indicator (most readable but used as fallback)
         indicator = self._state.get("statusIndicator")
         if isinstance(indicator, dict):
             indicator_type = indicator.get("type")
@@ -658,7 +661,7 @@ class LitterRobot5(LitterRobot):
                     return LitterBoxStatus.DRAWER_FULL
                 return mapped
 
-        # 5. Legacy status string (e.g., "Ready", "ROBOT_IDLE")
+        # 7. Legacy status string (e.g., "Ready", "ROBOT_IDLE")
         raw_status = self._state.get("status") or self._state.get("robotStatus")
         if isinstance(raw_status, str):
             # Try legacy LR5/LR4 maps
@@ -687,6 +690,24 @@ class LitterRobot5(LitterRobot):
             return status
 
         return LitterBoxStatus.UNKNOWN
+
+    def _display_code_fault(self) -> LitterBoxStatus | None:
+        """Return the fault status for a motor fault shown on the panel, if any."""
+        display_code = self._state.get("displayCode")
+        if not isinstance(display_code, str):
+            return None
+        if fault := FAULT_DISPLAY_CODE_STATUS_MAP.get(display_code):
+            return fault
+        if display_code.startswith(FAULT_DISPLAY_CODE_PREFIX):
+            if display_code not in _unmapped_fault_display_codes_logged:
+                _unmapped_fault_display_codes_logged.add(display_code)
+                _LOGGER.warning(
+                    "Unmapped motor fault display code %s, reporting it as %s",
+                    display_code,
+                    FAULT_DISPLAY_CODE_FALLBACK_STATUS.text,
+                )
+            return FAULT_DISPLAY_CODE_FALLBACK_STATUS
+        return None
 
     @property
     def status_code(self) -> str | None:
