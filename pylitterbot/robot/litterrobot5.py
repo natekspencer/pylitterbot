@@ -310,6 +310,16 @@ class LitterRobot5(LitterRobot):
         return self._state.get("hopperFault")
 
     @property
+    def hopper_last_dispensed(self) -> datetime | None:
+        """Return when the LitterHopper last dispensed litter, if known.
+
+        The LR5 updates ``hopperLastDispensed`` a couple of seconds after the
+        clean cycle that triggered the dispense. Unlike the ``HOPPER_DISPENSED``
+        activity, which can stop being reported, this field stays current.
+        """
+        return to_timestamp(self._state.get("hopperLastDispensed"))
+
+    @property
     def hopper_status(self) -> HopperStatus | None:
         """Return the hopper status.
 
