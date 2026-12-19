@@ -294,12 +294,25 @@ async def test_feeder_robot_scheduled_feedings(
         "2022-07-21T12:00:00-06:00"
     ]
 
-    # Each meal's next occurrence from now is skippable, paused or skipped alike
+    # Only occurrences still to come today are skippable, paused or not
     assert [f.time.isoformat() for f in feedings if f.skippable] == [
         "2022-07-20T17:30:00-06:00",
+    ]
+
+    # Just after local midnight, all of the new day's meals are, skipped or not
+    freezer.move_to("2022-07-21 00:00:00-06:00")
+    assert [
+        f.time.isoformat()
+        for f in _feedings(
+            robot, "2022-07-20T00:00:00-06:00", "2022-07-23T00:00:00-06:00"
+        )
+        if f.skippable
+    ] == [
         "2022-07-21T06:30:00-06:00",
         "2022-07-21T12:00:00-06:00",
+        "2022-07-21T17:30:00-06:00",
     ]
+    freezer.move_to("2022-07-20 13:00:00-06:00")
 
     # The same window in another timezone gives the same feedings
     assert (
@@ -426,6 +439,45 @@ async def test_feeder_robot_scheduled_feedings_empty(mock_account: Account) -> N
     data["state"]["active_schedule"] = None
     robot = FeederRobot(data=data, account=mock_account)
     assert robot.get_scheduled_feedings(start, end) == []
+
+    await robot._account.disconnect()
+
+
+async def test_feeder_robot_skip_meal_today_only(
+    freezer: FrozenDateTimeFactory,
+    mock_aiointercept: aiointercept,
+    mock_account: Account,
+) -> None:
+    """Tests that a meal can only be skipped while it is still to come today."""
+    robot = FeederRobot(data=deepcopy(FEEDER_ROBOT_DATA), account=mock_account)
+    mock_aiointercept.post(SCHEDULE_ENDPOINT, repeat=True)
+
+    # 18:30 in Denver is already the next day in UTC: "today" is the robot's day,
+    # and every meal's next occurrence is tomorrow.
+    freezer.move_to("2022-07-20 18:30:00-06:00")
+    before = robot.active_schedule
+    for meal_number in (1, 2, 3):
+        with pytest.raises(InvalidCommandException, match="left to skip today"):
+            await robot.skip_meal(meal_number)
+    assert robot.active_schedule == before
+    assert not mock_aiointercept.requests
+
+    # A skip can still be cleared on any day
+    assert robot.is_meal_skipped(2)
+    assert await robot.skip_meal(2, skip=False)
+    assert not robot.is_meal_skipped(2)
+
+    # Dinner is still to come at 17:00
+    freezer.move_to("2022-07-20 17:00:00-06:00")
+    assert await robot.skip_meal(3)
+    assert robot.is_meal_skipped(3)
+
+    # A meal that does not run today cannot be skipped
+    assert (schedule := robot.active_schedule) is not None
+    schedule["meals"][2]["days"] = ["Thu"]
+    assert await robot.set_schedule(schedule["meals"])
+    with pytest.raises(InvalidCommandException, match="left to skip today"):
+        await robot.skip_meal(3)
 
     await robot._account.disconnect()
 
