@@ -3,6 +3,7 @@
 # pylint: disable=protected-access
 from __future__ import annotations
 
+import logging
 from copy import deepcopy
 from datetime import datetime
 from typing import Any
@@ -346,6 +347,70 @@ async def test_litter_robot_5_night_light_modes(
             {"state": {"isOnline": True, "robotStatus": "ROBOT_IDLE"}},
             LitterBoxStatus.READY,
         ),
+        # Panel faults while `state` stays idle (pinch observed on an LR5 Pro)
+        (
+            {
+                "state": {
+                    "isOnline": True,
+                    "state": "StRobotIdle",
+                    "cycleState": "StWaitOn",
+                    "displayCode": "DcMtrFaultPinch",
+                    "statusIndicator": {
+                        "title": "Obstruction detected",
+                        "type": "OBSTRUCTION_DETECTED",
+                    },
+                    "globeMotorFaultStatus": "MtrFaultPinch",
+                }
+            },
+            LitterBoxStatus.PINCH_DETECT,
+        ),
+        (
+            {"state": {"isOnline": True, "displayCode": "DcMtrFaultOtAmp"}},
+            LitterBoxStatus.OVER_TORQUE_FAULT,
+        ),
+        (
+            {"state": {"isOnline": True, "displayCode": "DcMtrFaultOtSlp"}},
+            LitterBoxStatus.OVER_TORQUE_FAULT,
+        ),
+        # Panel faults take priority over cycle state interrupts
+        (
+            {
+                "state": {
+                    "isOnline": True,
+                    "cycleState": "StCatDetect",
+                    "displayCode": "DcMtrFaultPinch",
+                }
+            },
+            LitterBoxStatus.PINCH_DETECT,
+        ),
+        # Offline and off still win over a panel fault
+        (
+            {"state": {"isOnline": False, "displayCode": "DcMtrFaultPinch"}},
+            LitterBoxStatus.OFFLINE,
+        ),
+        (
+            {
+                "state": {
+                    "isOnline": True,
+                    "powerStatus": "Off",
+                    "state": "StRobotPowerOff",
+                    "displayCode": "DcMtrFaultPinch",
+                }
+            },
+            LitterBoxStatus.OFF,
+        ),
+        # A lingering globeMotorFaultStatus alone is not a fault
+        (
+            {
+                "state": {
+                    "isOnline": True,
+                    "state": "StRobotIdle",
+                    "displayCode": "DcModeIdle",
+                    "globeMotorFaultStatus": "MtrFaultPinch",
+                }
+            },
+            LitterBoxStatus.READY,
+        ),
     ],
 )
 async def test_litter_robot_5_status(
@@ -374,6 +439,64 @@ async def test_litter_robot_5_status(
     }
     robot = LitterRobot5(data=data, account=mock_account)
     assert robot.status == status
+
+
+async def test_litter_robot_5_status_unmapped_motor_fault(
+    mock_account: Account, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Tests that an unmapped motor fault on the panel is still a fault, logged once."""
+    data = deepcopy(LITTER_ROBOT_5_DATA)
+    data["state"].update(
+        {
+            "isOnline": True,
+            "state": "StRobotIdle",
+            "displayCode": "DcMtrFaultSomethingNew",
+        }
+    )
+    robot = LitterRobot5(data=data, account=mock_account)
+    with caplog.at_level(logging.WARNING):
+        statuses = [robot.status, robot.status]
+
+    assert statuses == [LitterBoxStatus.OVER_TORQUE_FAULT] * 2
+    logged = [r for r in caplog.records if "DcMtrFaultSomethingNew" in r.getMessage()]
+    assert len(logged) == 1
+
+    await robot._account.disconnect()
+
+
+async def test_litter_robot_5_status_fault_without_power_status(
+    mock_account: Account,
+) -> None:
+    """Tests that a panel fault is reported when powerStatus is missing."""
+    data = deepcopy(LITTER_ROBOT_5_DATA)
+    data["state"].pop("powerStatus", None)
+    data["state"].update(
+        {"isOnline": True, "state": "StRobotIdle", "displayCode": "DcMtrFaultPinch"}
+    )
+    robot = LitterRobot5(data=data, account=mock_account)
+
+    assert robot.status == LitterBoxStatus.PINCH_DETECT
+
+    await robot._account.disconnect()
+
+
+async def test_litter_robot_5_status_fault_clears(mock_account: Account) -> None:
+    """Tests that a panel fault status ends when the panel returns to idle."""
+    data = deepcopy(LITTER_ROBOT_5_DATA)
+    data["state"].update(
+        {"isOnline": True, "state": "StRobotIdle", "displayCode": "DcMtrFaultPinch"}
+    )
+    robot = LitterRobot5(data=data, account=mock_account)
+    statuses = [robot.status]
+
+    data = deepcopy(data)
+    data["state"]["displayCode"] = "DcModeIdle"
+    robot._update_data(data)
+    statuses.append(robot.status)
+
+    assert statuses == [LitterBoxStatus.PINCH_DETECT, LitterBoxStatus.READY]
+
+    await robot._account.disconnect()
 
 
 async def test_litter_robot_5_status_code_unknown(
