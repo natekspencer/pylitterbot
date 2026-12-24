@@ -482,6 +482,87 @@ async def test_feeder_robot_skip_meal_today_only(
     await robot._account.disconnect()
 
 
+def _skipped(robot: FeederRobot, meal_number: int, start: str, end: str) -> list[str]:
+    """Return the times of a meal's skipped feedings between two ISO datetimes."""
+    return [
+        f.time.isoformat()
+        for f in _feedings(robot, start, end)
+        if f.meal_number == meal_number and f.skipped
+    ]
+
+
+async def test_feeder_robot_skip_meal_utc_date_behind_utc(
+    freezer: FrozenDateTimeFactory,
+    mock_aiointercept: aiointercept,
+    mock_account: Account,
+) -> None:
+    """Tests that an evening skip stores the UTC date, already tomorrow's."""
+    # Denver is UTC-6 in July, so the UTC date changes at 18:00 local time.
+    # Dinner moves to 18:30 and is resumed.
+    data = deepcopy(FEEDER_ROBOT_DATA)
+    data["state"]["active_schedule"]["meals"][2].update(
+        hour=18, minute=30, paused=False
+    )
+    robot = FeederRobot(data=data, account=mock_account)
+    mock_aiointercept.post(SCHEDULE_ENDPOINT, repeat=True)
+    start, end = "2022-07-20T00:00:00-06:00", "2022-07-23T00:00:00-06:00"
+
+    freezer.move_to("2022-07-20 18:10:00-06:00")
+    assert await robot.skip_meal(3)
+    assert robot._find_meal(robot._active_meals(), 3)["skip"] == (
+        "2022-07-21T00:00:00.000"
+    )
+    assert robot.is_meal_skipped(3)
+    assert _skipped(robot, 3, start, end) == ["2022-07-20T18:30:00-06:00"]
+    # Tonight's dinner is skipped, so the next feeding is tomorrow's breakfast
+    assert (next_feeding := robot.next_feeding)
+    assert next_feeding.isoformat() == "2022-07-21T06:30:00-06:00"
+
+    # Once tonight's dinner has passed, the same UTC date could be a skip set
+    # tomorrow before dinner, so tomorrow's dinner is reported as skipped
+    freezer.move_to("2022-07-20 18:31:00-06:00")
+    assert robot.is_meal_skipped(3)
+    assert _skipped(robot, 3, start, end) == ["2022-07-21T18:30:00-06:00"]
+
+    # After both, the skip stays on the latest dinner it could have applied to
+    freezer.move_to("2022-07-22 00:00:00-06:00")
+    assert not robot.is_meal_skipped(3)
+    assert _skipped(robot, 3, start, end) == ["2022-07-21T18:30:00-06:00"]
+
+    await robot._account.disconnect()
+
+
+async def test_feeder_robot_skip_meal_utc_date_ahead_of_utc(
+    freezer: FrozenDateTimeFactory,
+    mock_aiointercept: aiointercept,
+    mock_account: Account,
+) -> None:
+    """Tests that a morning skip ahead of UTC stores the UTC date, yesterday's."""
+    # Sydney is UTC+10 in July, so before 10:00 local it is still yesterday in UTC
+    data = deepcopy(FEEDER_ROBOT_DATA)
+    data["timezone"] = "Australia/Sydney"
+    robot = FeederRobot(data=data, account=mock_account)
+    mock_aiointercept.post(SCHEDULE_ENDPOINT, repeat=True)
+    start, end = "2022-07-21T00:00:00+10:00", "2022-07-23T00:00:00+10:00"
+
+    # The meal's local date names the next day's breakfast, not today's
+    freezer.move_to("2022-07-21 06:00:00+10:00")
+    meals = robot._active_meals()
+    meals[0]["skip"] = "2022-07-21T00:00:00.000"
+    assert await robot.set_schedule(meals)
+    assert not robot.is_meal_skipped(1)
+    assert _skipped(robot, 1, start, end) == ["2022-07-22T06:30:00+10:00"]
+
+    assert await robot.skip_meal(1)
+    assert robot._find_meal(robot._active_meals(), 1)["skip"] == (
+        "2022-07-20T00:00:00.000"
+    )
+    assert robot.is_meal_skipped(1)
+    assert _skipped(robot, 1, start, end) == ["2022-07-21T06:30:00+10:00"]
+
+    await robot._account.disconnect()
+
+
 async def test_feeder_robot_schedule_writes(
     freezer: FrozenDateTimeFactory,
     mock_aiointercept: aiointercept,
@@ -514,7 +595,7 @@ async def test_feeder_robot_schedule_writes(
                 return body
         raise AssertionError(f"no request was made to {url}")
 
-    # Skip the next occurrence of meal 1 -> its date at midnight, then un-skip.
+    # Skip the next occurrence of meal 1 -> the current UTC date, then un-skip.
     assert await robot.skip_meal(1)
     assert meal(1)["skip"] == "2022-07-21T00:00:00.000"
     assert await robot.skip_meal(1, skip=False)
