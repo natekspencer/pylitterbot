@@ -263,22 +263,23 @@ class FeederRobot(Robot):  # pylint: disable=abstract-method
             return
 
         now = datetime.now(self._tz)
-        next_feedings = (
-            next(
-                (
-                    occurrence
-                    for occurrence in self._upcoming_occurrences(meal, now)
-                    if occurrence.date() != self._skip_date(meal)
-                ),
-                None,
-            )
-            for meal in meals
-            if not meal.get("paused")
-        )
-        self._next_feeding = min(
-            (feeding for feeding in next_feedings if feeding is not None),
-            default=None,
-        )
+        next_feedings = []
+        for meal in meals:
+            if meal.get("paused"):
+                continue
+            skipped = self._skipped_occurrence(meal, now)
+            if (
+                feeding := next(
+                    (
+                        occurrence
+                        for occurrence in self._upcoming_occurrences(meal, now)
+                        if occurrence != skipped
+                    ),
+                    None,
+                )
+            ) is not None:
+                next_feedings.append(feeding)
+        self._next_feeding = min(next_feedings, default=None)
 
     def _update_data(
         self,
@@ -510,10 +511,51 @@ class FeederRobot(Robot):  # pylint: disable=abstract-method
 
     @staticmethod
     def _skip_date(meal: dict[str, Any]) -> date | None:
-        """Return the date of the meal's skipped occurrence, if one is set."""
+        """Return the meal's stored skip date, if one is set."""
         if not (skip := meal.get("skip")) or skip == NO_SKIP:
             return None
         return datetime.fromisoformat(skip).date()
+
+    @staticmethod
+    def _skip_window(occurrence: datetime) -> tuple[date, date]:
+        """Return the first and last UTC dates a skip of ``occurrence`` can carry.
+
+        A skip stores the UTC date at the moment it was set, and the feeder only
+        honors one set on the meal's local day, before the meal. So its date is
+        one of the UTC dates from local midnight that day to the meal itself.
+        """
+        midnight = datetime.combine(occurrence.date(), time(), tzinfo=occurrence.tzinfo)
+        return (
+            midnight.astimezone(timezone.utc).date(),
+            occurrence.astimezone(timezone.utc).date(),
+        )
+
+    def _skipped_occurrence(
+        self, meal: dict[str, Any], now: datetime
+    ) -> datetime | None:
+        """Return the occurrence the meal's skip applies to, if one is set.
+
+        Near the UTC date change, two occurrences can match one skip date: one
+        set just before this evening's meal carries tomorrow's UTC date, as
+        does one set tomorrow before tomorrow evening's. The earliest
+        occurrence still to come wins, or the latest one if all have passed.
+        """
+        if (skip_date := self._skip_date(meal)) is None:
+            return None
+        tz = self._tz
+        # UTC offsets are under a day, so a matching occurrence is on the skip
+        # date or a day either side of it in local time.
+        first = skip_date - timedelta(days=1) if skip_date > date.min else skip_date
+        last = skip_date + timedelta(days=1) if skip_date < date.max else skip_date
+        candidates = [
+            occurrence
+            for occurrence in self._meal_occurrences(meal, tz, first, last)
+            if (window := self._skip_window(occurrence))[0] <= skip_date <= window[1]
+        ]
+        return next(
+            (occurrence for occurrence in candidates if occurrence > now),
+            candidates[-1] if candidates else None,
+        )
 
     def get_scheduled_feedings(
         self, start: datetime, end: datetime
@@ -550,7 +592,7 @@ class FeederRobot(Robot):  # pylint: disable=abstract-method
 
         feedings = []
         for meal in meals:
-            skip_date = self._skip_date(meal)
+            skipped_occurrence = self._skipped_occurrence(meal, now)
             skippable_occurrence = self._skippable_occurrence(meal, now)
             for occurrence in self._meal_occurrences(meal, tz, first, last):
                 if not utc_start <= occurrence.astimezone(timezone.utc) < utc_end:
@@ -563,7 +605,7 @@ class FeederRobot(Robot):  # pylint: disable=abstract-method
                         time=occurrence,
                         portions=int(meal.get("portions") or 0),
                         paused=bool(meal.get("paused")),
-                        skipped=occurrence.date() == skip_date,
+                        skipped=occurrence == skipped_occurrence,
                         skippable=occurrence == skippable_occurrence,
                     )
                 )
@@ -577,12 +619,18 @@ class FeederRobot(Robot):  # pylint: disable=abstract-method
         A skip applies to a single occurrence (see :meth:`skip_meal`); once that
         occurrence has passed, the meal is no longer reported as skipped. This
         does not consider ``paused``.
+
+        The skip only stores a UTC date. In timezones behind UTC, an evening
+        skip set after the UTC date changes carries the same date as one set
+        the next day, so once tonight's meal passes, tomorrow's is reported as
+        skipped until the skip is cleared or replaced.
         """
         meal = self._find_meal(self._active_meals(), meal_number)
-        if (skip_date := self._skip_date(meal)) is None:
-            return False
-        occurrence = self._next_occurrence(meal)
-        return occurrence is not None and occurrence.date() == skip_date
+        now = datetime.now(self._tz)
+        occurrence = self._next_occurrence(meal, now)
+        return occurrence is not None and occurrence == self._skipped_occurrence(
+            meal, now
+        )
 
     async def set_schedule(self, meals: list[dict[str, Any]]) -> bool:
         """Replace the meals in the active feeding schedule and activate it.
@@ -619,9 +667,11 @@ class FeederRobot(Robot):  # pylint: disable=abstract-method
     async def skip_meal(self, meal_number: int, skip: bool = True) -> bool:
         """Skip (or un-skip) today's occurrence of the meal with ``meal_number``.
 
-        Skipping sets the meal's ``skip`` to today's date at midnight in the
-        robot's timezone (e.g. ``2026-02-19T00:00:00.000``, matching the app);
-        passing ``skip=False`` clears it at any time.
+        Skipping sets the meal's ``skip`` to the current UTC date at midnight
+        (e.g. ``2026-02-19T00:00:00.000``), as the Whisker app does: the feeder
+        expects that date, not the meal's local date. In timezones behind UTC
+        it is already tomorrow's date in the evening. Passing ``skip=False``
+        clears the skip at any time.
 
         Raises :class:`InvalidCommandException` if the meal has no occurrence
         left today, since the feeder does not honor a skip set for a later day.
@@ -629,11 +679,11 @@ class FeederRobot(Robot):  # pylint: disable=abstract-method
         meals = self._active_meals()
         meal = self._find_meal(meals, meal_number)
         if skip:
-            if (occurrence := self._skippable_occurrence(meal)) is None:
+            if self._skippable_occurrence(meal) is None:
                 raise InvalidCommandException(
                     f"Meal {meal_number} has no occurrence left to skip today."
                 )
-            meal["skip"] = occurrence.strftime("%Y-%m-%dT00:00:00.000")
+            meal["skip"] = utcnow().strftime("%Y-%m-%dT00:00:00.000")
         else:
             meal["skip"] = NO_SKIP
         return await self.set_schedule(meals)
