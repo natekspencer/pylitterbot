@@ -94,11 +94,11 @@ async def set_power_status(robot: str, enabled: bool) -> str:
 
 @mcp.tool()
 async def toggle_hopper(robot: str, is_removed: bool) -> str:
-    """Enable or disable the litter hopper on a Litter-Robot 4.
+    """Remove or attach the hopper on a Litter-Robot 4.
 
     Args:
         robot: Robot name (case-insensitive) or ID.
-        is_removed: True to remove/disable the hopper, False to install/enable.
+        is_removed: True to remove the hopper, False to attach it.
 
     """
     resolved = await resolve_litter_robot_4(robot)
@@ -108,6 +108,25 @@ async def toggle_hopper(robot: str, is_removed: bool) -> str:
     if not ok:
         raise RuntimeError(f"Failed to toggle hopper on '{resolved.name}'.")
     state = "removed" if is_removed else "installed"
+    return f"Hopper {state} on '{resolved.name}'."
+
+
+@mcp.tool()
+async def set_hopper_enabled(robot: str, enabled: bool) -> str:
+    """Enable or disable the hopper on a Litter-Robot 4.
+
+    Args:
+        robot: Robot name (case-insensitive) or ID.
+        enabled: True to enable the hopper, False to disable it.
+
+    """
+    resolved = await resolve_litter_robot_4(robot)
+    if not resolved.is_online:
+        raise ValueError(f"'{resolved.name}' is offline; cannot set hopper.")
+    ok = await resolved.set_hopper_enabled(enabled)
+    if not ok:
+        raise RuntimeError(f"Failed to set hopper on '{resolved.name}'.")
+    state = "enabled" if enabled else "disabled"
     return f"Hopper {state} on '{resolved.name}'."
 
 
