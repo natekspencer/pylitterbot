@@ -27,6 +27,7 @@ def mock_account() -> MagicMock:
     lr4.reset = AsyncMock(return_value=True)
     lr4.set_power_status = AsyncMock(return_value=True)
     lr4.toggle_hopper = AsyncMock(return_value=True)
+    lr4.set_hopper_enabled = AsyncMock(return_value=True)
     lr4.update_firmware = AsyncMock(return_value=True)
     lr4.get_firmware_details = AsyncMock(
         return_value={
@@ -310,6 +311,55 @@ class TestToggleHopper:
             await toggle_hopper(robot="Living Room", is_removed=True)
 
 
+class TestSetHopperEnabled:
+    """Tests for the set_hopper_enabled tool."""
+
+    @pytest.mark.asyncio()
+    async def test_raises_runtime_error_on_device_failure(
+        self, mock_account: MagicMock
+    ) -> None:
+        """set_hopper_enabled raises RuntimeError when device returns False."""
+        from pylitterbot.mcp.tools.commands import set_hopper_enabled
+
+        mock_account.robots[0].set_hopper_enabled = AsyncMock(return_value=False)
+        with (
+            patch("pylitterbot.mcp.helpers.get_account", return_value=mock_account),
+            pytest.raises(RuntimeError, match="Failed"),
+        ):
+            await set_hopper_enabled(robot="Kitchen", enabled=True)
+
+    @pytest.mark.asyncio()
+    async def test_enables_hopper(self, mock_account: MagicMock) -> None:
+        """set_hopper_enabled calls LR4 set_hopper_enabled(True) to enable."""
+        from pylitterbot.mcp.tools.commands import set_hopper_enabled
+
+        with patch("pylitterbot.mcp.helpers.get_account", return_value=mock_account):
+            result = await set_hopper_enabled(robot="Kitchen", enabled=True)
+        mock_account.robots[0].set_hopper_enabled.assert_awaited_once_with(True)
+        assert result == "Hopper enabled on 'Kitchen'."
+
+    @pytest.mark.asyncio()
+    async def test_disables_hopper(self, mock_account: MagicMock) -> None:
+        """set_hopper_enabled calls LR4 set_hopper_enabled(False) to disable."""
+        from pylitterbot.mcp.tools.commands import set_hopper_enabled
+
+        with patch("pylitterbot.mcp.helpers.get_account", return_value=mock_account):
+            result = await set_hopper_enabled(robot="Kitchen", enabled=False)
+        mock_account.robots[0].set_hopper_enabled.assert_awaited_once_with(False)
+        assert result == "Hopper disabled on 'Kitchen'."
+
+    @pytest.mark.asyncio()
+    async def test_rejects_non_lr4(self, mock_account: MagicMock) -> None:
+        """set_hopper_enabled raises ValueError for non-LR4 robots."""
+        from pylitterbot.mcp.tools.commands import set_hopper_enabled
+
+        with (
+            patch("pylitterbot.mcp.helpers.get_account", return_value=mock_account),
+            pytest.raises(ValueError, match="not a Litter-Robot 4"),
+        ):
+            await set_hopper_enabled(robot="Living Room", enabled=True)
+
+
 class TestResetWasteDrawer:
     """Tests for the reset_waste_drawer tool."""
 
@@ -565,6 +615,21 @@ class TestOfflineRejection:
         ):
             await toggle_hopper(robot="Kitchen", is_removed=True)
         mock_account.robots[0].toggle_hopper.assert_not_awaited()
+
+    @pytest.mark.asyncio()
+    async def test_set_hopper_enabled_rejects_offline(
+        self, mock_account: MagicMock
+    ) -> None:
+        """set_hopper_enabled raises ValueError when robot is offline."""
+        from pylitterbot.mcp.tools.commands import set_hopper_enabled
+
+        mock_account.robots[0].is_online = False
+        with (
+            patch("pylitterbot.mcp.helpers.get_account", return_value=mock_account),
+            pytest.raises(ValueError, match="offline"),
+        ):
+            await set_hopper_enabled(robot="Kitchen", enabled=False)
+        mock_account.robots[0].set_hopper_enabled.assert_not_awaited()
 
     @pytest.mark.asyncio()
     async def test_reset_waste_drawer_rejects_offline(
