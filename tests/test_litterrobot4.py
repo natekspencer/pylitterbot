@@ -715,13 +715,13 @@ async def test_litter_robot_4_cleaning(mock_account: Account) -> None:
         ),
         (
             LitterRobot4.set_hopper_enabled,
-            "enableHopper",
+            LitterRobot4Command.ENABLE_HOPPER,
             {"sendLitterRobot4Command": 'command "enableHopper (0x020C0001)" sent'},
             (True,),
         ),
         (
             LitterRobot4.set_hopper_enabled,
-            "disableHopper",
+            LitterRobot4Command.DISABLE_HOPPER,
             {"sendLitterRobot4Command": 'command "disableHopper (0x020C0000)" sent'},
             (False,),
         ),
