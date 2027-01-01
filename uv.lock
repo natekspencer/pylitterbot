@@ -209,7 +209,7 @@ wheels = [
 
 [[package]]
 name = "aiortc"
-version = "1.17.2"
+version = "1.18.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aioice" },
@@ -221,9 +221,9 @@ dependencies = [
     { name = "pylibsrtp" },
     { name = "pyopenssl" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/86/82/6512e0b6ebc407baa12b530e1862e50bd0929d4f6c5129d557e74d71720c/aiortc-1.17.2.tar.gz", hash = "sha256:f452e235c49acb3dceaf264d58a6076699221dbcf973764ec180d527f3843291", size = 1238291, upload-time = "2026-12-02T21:38:48.331Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b1/1a/c7c4d6b368715e6ca8c88133df9f9a9d4fa207c1611a6923136e7c769cb9/aiortc-1.18.0.tar.gz", hash = "sha256:7697707ec6acf266ac34c862d4bcb0e12868e5f115e836586ae85547ff77264b", size = 1258696, upload-time = "2026-12-21T11:17:04.074Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ce/ce/81b222c2cac297c72baa448c51ed1e4a44c9523f4d1080e0e212c67e5eba/aiortc-1.17.2-py3-none-any.whl", hash = "sha256:905a300c98cd03b3f4c3996c8f00a1c0311df552a060a3caf08b87f935ecaa22", size = 111855, upload-time = "2026-12-02T21:38:46.631Z" },
+    { url = "https://files.pythonhosted.org/packages/5d/7f/71abed35a0b0eeee361a2f6e38e53e44aacd65817744f0df4191b6f471c8/aiortc-1.18.0-py3-none-any.whl", hash = "sha256:eefb33d21e05fb6e15de2bee021c68a8be25a425773725af745d4bfd68e7faa3", size = 119154, upload-time = "2026-12-21T11:17:02.32Z" },
 ]
 
 [[package]]
