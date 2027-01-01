@@ -94,11 +94,11 @@ async def set_power_status(robot: str, enabled: bool) -> str:
 
 @mcp.tool()
 async def toggle_hopper(robot: str, is_removed: bool) -> str:
-    """Enable or disable the litter hopper on a Litter-Robot 4.
+    """Remove or attach the hopper on a Litter-Robot 4.
 
     Args:
         robot: Robot name (case-insensitive) or ID.
-        is_removed: True to remove/disable the hopper, False to install/enable.
+        is_removed: True to remove the hopper, False to attach it.
 
     """
     resolved = await resolve_litter_robot_4(robot)

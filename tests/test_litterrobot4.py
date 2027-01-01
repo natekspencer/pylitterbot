@@ -713,6 +713,18 @@ async def test_litter_robot_4_cleaning(mock_account: Account) -> None:
             {"sendLitterRobot4Command": 'command "shortResetPress (0x02010401)" sent'},
             {},
         ),
+        (
+            LitterRobot4.set_hopper_enabled,
+            LitterRobot4Command.ENABLE_HOPPER,
+            {"sendLitterRobot4Command": 'command "enableHopper (0x020C0001)" sent'},
+            (True,),
+        ),
+        (
+            LitterRobot4.set_hopper_enabled,
+            LitterRobot4Command.DISABLE_HOPPER,
+            {"sendLitterRobot4Command": 'command "disableHopper (0x020C0000)" sent'},
+            (False,),
+        ),
     ],
 )
 async def test_litter_robot_4_commands(

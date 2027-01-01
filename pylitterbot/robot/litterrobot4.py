@@ -229,7 +229,7 @@ class LitterRobot4(LitterRobot):  # pylint: disable=abstract-method
 
     @property
     def is_hopper_removed(self) -> bool:
-        """Return `True` if the hopper is removed/disabled."""
+        """Return `True` if the hopper is removed."""
         return self._data.get("isHopperRemoved") is True
 
     @property
@@ -830,8 +830,16 @@ class LitterRobot4(LitterRobot):  # pylint: disable=abstract-method
         firmware = data.get("data", {}).get("litterRobot4TriggerFirmwareUpdate", {})
         return bool(firmware.get("isUpdateTriggered", False))
 
+    async def set_hopper_enabled(self, value: bool) -> bool:
+        """Enable or disable the hopper."""
+        return await self._dispatch_command(
+            LitterRobot4Command.ENABLE_HOPPER
+            if value
+            else LitterRobot4Command.DISABLE_HOPPER
+        )
+
     async def toggle_hopper(self, is_removed: bool) -> bool:
-        """Enables/Disables the LitterHopper. A disabled hopper is synonymous with being removed. Returns `True` if request was successful.
+        """Remove (uninstall) or attach the hopper. Removing also disables it; use `set_hopper_enabled` to enable or disable it. Returns `True` if request was successful.
 
         NOTE: The API appears to take ~5 seconds to reflect the data changes made by this method. To prevent surprises, this method will fake the expected changes to Hopper-related data properties before returning. If you need a guaranteed state, refresh the data afterwards.
         """

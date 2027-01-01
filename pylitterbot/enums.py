@@ -43,6 +43,8 @@ class LitterRobot4Command:
     """Known commands that can be sent to trigger an action or setting for a Litter-Robot 4."""
 
     CLEAN_CYCLE = "cleanCycle"
+    DISABLE_HOPPER = "disableHopper"
+    ENABLE_HOPPER = "enableHopper"
     KEY_PAD_LOCK_OUT_OFF = "keyPadLockOutOff"
     KEY_PAD_LOCK_OUT_ON = "keyPadLockOutOn"
     NIGHT_LIGHT_MODE_AUTO = "nightLightModeAuto"
